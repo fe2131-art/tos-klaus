@@ -1,0 +1,258 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Klaus image
+    # (jonashaag/klaus on
+    # Docker Hub, the Klaus
+    # project's own image),
+    # version-pinned to the
+    # 3.0.1 tag for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Klaus is ISC licensed
+    # (bundled dependencies
+    # under their own
+    # licences; the bundled
+    # Git logo favicon is
+    # CC BY 3.0 per the
+    # upstream LICENSE), and
+    # the Klaus and Git names
+    # are trademarks of their
+    # owners (see the .lang,
+    # disclosed in all 26
+    # languages). It is a Git
+    # repository web viewer
+    # with syntax
+    # highlighting and Git
+    # Smart HTTP clone support
+    # in one container on this
+    # one port. There is no
+    # database: repositories
+    # and credentials live in
+    # the TOS data folder
+    # (below). Note the
+    # upstream image tag dates
+    # from 2024-06; the
+    # mitigations below
+    # (digest authentication
+    # required for all access,
+    # push disabled, trusted
+    # LAN only) are part of
+    # this package.
+    image: jonashaag/klaus:3.0.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # mounted at /data. It
+    # holds repos/ (one Git
+    # repository per
+    # subfolder, bare or with
+    # a .git folder; names
+    # with spaces are not
+    # supported),
+    # admin-password.txt and
+    # the generated htdigest
+    # file. On first start the
+    # wrapper seeds a sample
+    # repository into
+    # repos/sample if repos/
+    # is empty and generates
+    # a random admin password
+    # (48 hex chars, mode
+    # 600, verified live);
+    # neither is overwritten
+    # afterwards. Add your
+    # own repositories under
+    # repos/ with the NAS file
+    # manager, then restart
+    # the app so they are
+    # picked up. Privacy:
+    # anyone who can read the
+    # app data folder can read
+    # the repositories and
+    # admin-password.txt;
+    # keep the folder private
+    # and back it up.
+    # Deleting the app data
+    # folder deletes the
+    # repositories and
+    # credentials (disclosed
+    # in all 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # HTTP port only (80
+    # inside the container,
+    # the port in the
+    # upstream Docker example)
+    # at <NAS>:18455: the
+    # repository list, each
+    # repository under
+    # /<name>/ and Git Smart
+    # HTTP clone at
+    # http://admin@<NAS>:18455/<name>
+    # ALL access requires
+    # HTTP digest
+    # authentication as user
+    # admin with the random
+    # password in
+    # admin-password.txt
+    # (verified live: no auth
+    # 401, correct 200, wrong
+    # 401). Push is DISABLED
+    # even with the correct
+    # password (verified
+    # live: git push fails
+    # with authentication
+    # failure and the
+    # repository is
+    # unchanged), so the
+    # service is read-only.
+    # The HTTP is
+    # unencrypted (digest
+    # auth does not encrypt
+    # repository contents):
+    # trusted LAN only, never
+    # expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). This is the
+    # only published port.
+    ports:
+      - "18455:80"
+    # Only the timezone and a
+    # loopback proxy bypass
+    # are set. No credential
+    # is packaged; the admin
+    # password is generated
+    # randomly on first start
+    # (see below).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # user: "0:0" is
+    # DELIBERATE for the start
+    # wrapper only: it must
+    # seed the sample
+    # repository and the
+    # random admin password
+    # into the TOS data folder
+    # (which a root-owned
+    # folder would make
+    # unwritable for uid
+    # 1000), chown that folder
+    # to uid 1000 and let
+    # uWSGI bind the
+    # privileged port 80;
+    # uWSGI then drops
+    # privileges with
+    # --uid/--gid and Klaus
+    # itself runs as
+    # unprivileged uid/gid
+    # 1000. No privileged
+    # mode, host networking or
+    # device access is needed.
+    # This root-start reason
+    # is disclosed in the
+    # .lang in all 26
+    # languages and in the
+    # submission Remarks.
+    user: "0:0"
+    # Authentication: the
+    # wrapper generates a
+    # random admin password
+    # on first start into
+    # admin-password.txt
+    # (mode 600) and derives
+    # the htdigest file from
+    # it on every start, so
+    # editing that file and
+    # restarting changes the
+    # password. It then runs
+    # the upstream WSGI app
+    # (klaus.contrib.wsgi)
+    # under the image's own
+    # uWSGI with
+    # KLAUS_REQUIRE_BROWSER_AUTH=1
+    # (digest auth for ALL
+    # access),
+    # KLAUS_USE_SMARTHTTP=1
+    # (clone/pull) and
+    # KLAUS_DISABLE_PUSH=1
+    # (push always rejected,
+    # verified live with git
+    # clone succeeding and
+    # git push failing).
+    # KLAUS_REPOS is built by
+    # scanning /data/repos
+    # at startup.
+    # Third-party API
+    # disclosure: Klaus makes
+    # no third-party API
+    # calls and sends no
+    # analytics or telemetry;
+    # it only serves the
+    # repositories in the app
+    # data folder to
+    # authenticated clients on
+    # this port. This is
+    # disclosed in the .lang
+    # in all 26 languages.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/repos
+        if [ ! -s /data/admin-password.txt ]; then
+          head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/admin-password.txt
+          chmod 600 /data/admin-password.txt
+        fi
+        python3 -c "import hashlib; pw=open('/data/admin-password.txt').read().strip(); print('admin:Klaus:'+hashlib.md5(('admin:Klaus:'+pw).encode()).hexdigest())" > /data/htdigest
+        chmod 600 /data/htdigest
+        if [ -z "$(ls -A /data/repos)" ]; then
+          git init -b main /data/repos/sample >/dev/null
+          printf '# Sample repository\n\nSeeded by the Klaus TOS package. Add your own Git repositories as subfolders of the repos folder in the app data folder, then restart the app.\n' > /data/repos/sample/README.md
+          git -C /data/repos/sample -c user.name=Klaus -c user.email=klaus@localhost add README.md
+          git -C /data/repos/sample -c user.name=Klaus -c user.email=klaus@localhost commit -m 'Initial sample commit' >/dev/null
+        fi
+        REPOS=""
+        for d in /data/repos/*; do
+          [ -d "$d" ] || continue
+          if [ -e "$d/.git" ] || { [ -f "$d/HEAD" ] && [ -d "$d/objects" ]; }; then REPOS="$REPOS $d"; fi
+        done
+        chown -R 1000:1000 /data
+        export KLAUS_REPOS="$REPOS"
+        export KLAUS_SITE_NAME="Klaus"
+        export KLAUS_USE_SMARTHTTP=1
+        export KLAUS_REQUIRE_BROWSER_AUTH=1
+        export KLAUS_DISABLE_PUSH=1
+        export KLAUS_HTDIGEST_FILE=/data/htdigest
+        export KLAUS_CTAGS_POLICY=none
+        exec uwsgi --http-socket=0.0.0.0:80 --plugin python3 --module klaus.contrib.wsgi --callable application --master --processes 2 --threads 2 --uid 1000 --gid 1000 --die-on-term
+    # Healthcheck sends a
+    # plain HTTP request with
+    # BusyBox nc and requires
+    # an HTTP response line,
+    # so it passes on the
+    # expected unauthenticated
+    # 401 digest challenge
+    # and fails when nothing
+    # listens (exit 0/1
+    # verified live from a
+    # sidecar container).
+    # Proxy variables play no
+    # part in nc.
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "printf 'GET / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 80 | head -n 1 | grep -q '^HTTP/'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+x-app-meta:
+  web:
+    port: 18455
+    protocol: http
