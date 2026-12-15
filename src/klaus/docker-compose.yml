@@ -132,34 +132,15 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    # user: "0:0" is
-    # DELIBERATE for the start
-    # wrapper only: it must
-    # seed the sample
-    # repository and the
-    # random admin password
-    # into the TOS data folder
-    # (which a root-owned
-    # folder would make
-    # unwritable for uid
-    # 1000), chown that folder
-    # to uid 1000 and let
-    # uWSGI bind the
-    # privileged port 80;
-    # uWSGI then drops
-    # privileges with
-    # --uid/--gid and Klaus
-    # itself runs as
-    # unprivileged uid/gid
-    # 1000. No privileged
-    # mode, host networking or
-    # device access is needed.
-    # This root-start reason
-    # is disclosed in the
-    # .lang in all 26
-    # languages and in the
-    # submission Remarks.
-    user: "0:0"
+    # V1 remediation 2026-12-15 (campaign batch B4): runs as
+    # uid/gid 1000. The TOS installer chowns the app data
+    # folder (/data) to this UID, so the wrapper no longer
+    # needs root to seed the sample repository and the random
+    # admin password or chown the folder. uWSGI keeps its
+    # --uid/--gid 1000 flags (setuid to self, succeeds as
+    # uid 1000) and binds port 80 with the container's
+    # default CAP_NET_BIND_SERVICE.
+    user: "1000:1000"
     # Authentication: the
     # wrapper generates a
     # random admin password
@@ -223,7 +204,8 @@ services:
           [ -d "$d" ] || continue
           if [ -e "$d/.git" ] || { [ -f "$d/HEAD" ] && [ -d "$d/objects" ]; }; then REPOS="$REPOS $d"; fi
         done
-        chown -R 1000:1000 /data
+        # Runs as uid 1000 already (user: above); the old chown
+        # is removed. The data files are created by this user.
         export KLAUS_REPOS="$REPOS"
         export KLAUS_SITE_NAME="Klaus"
         export KLAUS_USE_SMARTHTTP=1
@@ -231,6 +213,13 @@ services:
         export KLAUS_DISABLE_PUSH=1
         export KLAUS_HTDIGEST_FILE=/data/htdigest
         export KLAUS_CTAGS_POLICY=none
+        # Repositories seeded by the old root version are owned by
+        # another uid; git refuses to read them ("dubious ownership")
+        # under uid 1000, so mark all directories safe for this app
+        # (verified: index/blob return 200 with this set).
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0=safe.directory
+        export GIT_CONFIG_VALUE_0='*'
         exec uwsgi --http-socket=0.0.0.0:80 --plugin python3 --module klaus.contrib.wsgi --callable application --master --processes 2 --threads 2 --uid 1000 --gid 1000 --die-on-term
     # Healthcheck sends a
     # plain HTTP request with
